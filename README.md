@@ -123,7 +123,8 @@ Tested on 2026-12-23 (Ubuntu 24.04.5, kernel 6.18.37-2.1.0, MediaMTX 1.23.0):
 - ROS image through `image_node`, tested with both nodes built in `/tmp` and the camera picture taken from the `mipi-cam1` stream: 8 times subscribed and unsubscribed, each time 10 images per second, detection unchanged at 30 per second.
 - The earlier design encoded the JPEG inside `vision_node`. On the installed system the whole annotated branch stalled after the first image when somebody subscribed; that is why `image_node` is separate. The cause was not found.
 - Installer: install, second run, status and uninstall on copies in `/tmp`.
-- **Not yet tested:** `image_node` as installed service, and the start at boot.
+- `image_node` as installed service: 7 short and one 60 s subscription, each 10 images per second; detection unchanged at 30 per second; both RTSP streams delivered afterwards, no restart of either service.
+- **Not yet tested:** the start at boot, and long-term operation.
 
 Limitations:
 
