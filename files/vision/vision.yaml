@@ -13,6 +13,11 @@ vision_node:
     iou_threshold: 0.45         # overlap above which boxes are merged
     max_detections: 50
 
+    # Box colours, #RRGGBB. The class to highlight comes from the topic
+    # neutron/in/trackingclass (default: person).
+    highlight_color: "#8C0000"
+    default_color: "#1AFF1A"
+
     model: "@MODEL_DIR@/yolov8n-det-int8-smart.imx95.tflite"
     labels: "@MODEL_DIR@/labels.txt"
 

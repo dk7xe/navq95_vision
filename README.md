@@ -6,6 +6,7 @@ It needs the basic setup from [navq95_setup](https://github.com/dk7xe/navq95_set
 
 - [Quick start](#quick-start)
 - [What you get](#what-you-get)
+- [Box colours and tracking class](#box-colours-and-tracking-class)
 - [Camera](#camera)
 - [Configuration](#configuration)
 - [Operation](#operation)
@@ -40,7 +41,7 @@ The installer **disables `mipi-cam1_stream.service` and `neutron.service`** if p
 | Output | Content |
 | --- | --- |
 | `rtsp://<board>:8554/mipi-cam1` | Camera picture, H.264 |
-| `rtsp://<board>:8554/neutron` | Camera picture with boxes, class and probability (`person` in dark red, all other classes in green); top left the video frame rate (FPS) and the inferences per second (IPS) |
+| `rtsp://<board>:8554/neutron` | Camera picture with boxes, class and probability (the [tracking class](#box-colours-and-tracking-class) in dark red, by default `person`; all other classes in green); top left the video frame rate (FPS) and the inferences per second (IPS) |
 | `http://<board>:8889/mipi-cam1`, `.../neutron` | The same in a browser (WebRTC) |
 | `/neutron/out/image/compressed` | Annotated picture, `sensor_msgs/CompressedImage` (JPEG) |
 | `/neutron/out/detections` | Objects, `vision_msgs/Detection2DArray` |
@@ -61,6 +62,26 @@ Pixels refer to the camera picture (1920x1080 by default). One message is sent p
 ```bash
 ros2 topic echo /neutron/out/detections
 ```
+
+## Box colours and tracking class
+
+`vision_node` draws the boxes of one class, the tracking class, in a highlight colour and all other boxes in a second colour. Both can be changed while the node runs; the streams keep running.
+
+The class comes from the topic `/neutron/in/trackingclass` (`std_msgs/String`, COCO name). As long as nothing was received, it is `person`. An empty string selects `person` again.
+
+```bash
+ros2 topic pub --once /neutron/in/trackingclass std_msgs/msg/String "{data: car}"
+```
+
+The node keeps the last received class until it restarts. It does not get messages sent before its start, so a publisher has to send the class again after a restart of the node. A name that the model does not know is accepted with a warning in the journal; then no box is highlighted. The topic only selects the colour: `/neutron/out/detections` still lists all objects.
+
+The colours are the parameters `highlight_color` (default `#8C0000`) and `default_color` (default `#1AFF1A`):
+
+```bash
+ros2 param set /vision_node highlight_color "#FFFF00"
+```
+
+Values set this way are lost at a restart; permanent values go into `vision.yaml` (see [Configuration](#configuration)).
 
 ## Camera
 
@@ -127,6 +148,7 @@ Tested on 2026-12-23 (Ubuntu 24.04.5, kernel 6.18.37-2.1.0, MediaMTX 1.23.0):
 - Start at boot: both services start by themselves, with image topic (10 per second), detections (30 per second) and both RTSP streams.
 - A ROS 2 node started without a router connected to a router started 150 s later (test on a separate port).
 - Early start at boot: `vision-bootup` was active 10 s after boot and both RTSP streams delivered while the router was not yet running; the ROS topics arrived once it ran (about 2 minutes later), without a restart of the node.
+- Tracking class and box colours, with a test instance beside the running service (camera picture from `mipi-cam1`): `person` dark red by default and `bottle` green; with the tracking class `chair` the person is green; `highlight_color` changed at runtime shows on the person; a colour of the wrong form is rejected; an unknown class name gives a warning.
 - **Not yet tested:** long-term operation.
 
 Limitations:

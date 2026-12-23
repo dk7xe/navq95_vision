@@ -24,6 +24,7 @@
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/string.hpp>
 #include <vision_msgs/msg/detection2_d_array.hpp>
 
 #include "navq95_vision/yolov8_decode.hpp"
@@ -33,6 +34,24 @@ using Clock = std::chrono::steady_clock;
 
 namespace
 {
+
+struct Color
+{
+  double r, g, b;
+};
+
+// "#RRGGBB" to cairo colour components; false if the text has another form.
+bool parse_color(const std::string & text, Color & color)
+{
+  if (text.size() != 7 || text[0] != '#' ||
+    text.find_first_not_of("0123456789abcdefABCDEF", 1) != std::string::npos)
+  {
+    return false;
+  }
+  const unsigned long v = std::stoul(text.substr(1), nullptr, 16);
+  color = {((v >> 16) & 0xff) / 255.0, ((v >> 8) & 0xff) / 255.0, (v & 0xff) / 255.0};
+  return true;
+}
 
 // YOLOv8n on the Neutron NPU.
 class Model
@@ -144,6 +163,8 @@ public:
     detections_pub_ =
       create_publisher<vision_msgs::msg::Detection2DArray>("neutron/out/detections", 10);
 
+    setup_colors();
+
     start_pipeline();
     last_frame_ = Clock::now();
     last_draw_ = last_frame_;
@@ -167,6 +188,66 @@ private:
   std::string label(int id) const
   {
     return id >= 0 && id < static_cast<int>(labels_.size()) ? labels_[id] : std::to_string(id);
+  }
+
+  // Boxes of the tracking class get highlight_color, all others default_color.
+  // Both colours and the class can be changed while the node runs.
+  void setup_colors()
+  {
+    const auto highlight = declare_parameter<std::string>("highlight_color", "#8C0000");
+    const auto other = declare_parameter<std::string>("default_color", "#1AFF1A");
+    if (!parse_color(highlight, highlight_color_) || !parse_color(other, default_color_)) {
+      throw std::runtime_error("highlight_color and default_color must have the form #RRGGBB");
+    }
+    parameter_callback_ = add_on_set_parameters_callback(
+      [this](const std::vector<rclcpp::Parameter> & parameters) {
+        return on_parameters(parameters);
+      });
+    tracking_sub_ = create_subscription<std_msgs::msg::String>(
+      "neutron/in/trackingclass", 10,
+      [this](const std_msgs::msg::String & msg) {set_tracking_class(msg.data);});
+  }
+
+  rcl_interfaces::msg::SetParametersResult on_parameters(
+    const std::vector<rclcpp::Parameter> & parameters)
+  {
+    rcl_interfaces::msg::SetParametersResult result;
+    result.successful = false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    Color highlight = highlight_color_;
+    Color other = default_color_;
+    for (const auto & parameter : parameters) {
+      const std::string & name = parameter.get_name();
+      if (name != "highlight_color" && name != "default_color") {continue;}
+      if (parameter.get_type() != rclcpp::ParameterType::PARAMETER_STRING ||
+        !parse_color(parameter.as_string(), name == "highlight_color" ? highlight : other))
+      {
+        result.reason = name + " must have the form #RRGGBB";
+        return result;
+      }
+    }
+    highlight_color_ = highlight;
+    default_color_ = other;
+    result.successful = true;
+    return result;
+  }
+
+  // An empty name selects the default class again.
+  void set_tracking_class(const std::string & text)
+  {
+    const auto first = text.find_first_not_of(" \t\r\n");
+    const std::string name = first == std::string::npos ?
+      kDefaultClass : text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1);
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (name == tracking_class_) {return;}
+      tracking_class_ = name;
+    }
+    if (!labels_.empty() && std::find(labels_.begin(), labels_.end(), name) == labels_.end()) {
+      RCLCPP_WARN(get_logger(), "tracking class '%s' is not a class of the model", name.c_str());
+    } else {
+      RCLCPP_INFO(get_logger(), "tracking class: %s", name.c_str());
+    }
   }
 
   std::string encoder(const std::string & url) const
@@ -276,6 +357,8 @@ private:
   static void on_draw(GstElement *, cairo_t * cr, guint64, guint64, VisionNode * self)
   {
     std::vector<Box> boxes;
+    std::string tracking_class;
+    Color highlight_color, default_color;
     double fps, ips;
     {
       std::lock_guard<std::mutex> lock(self->mutex_);
@@ -293,6 +376,9 @@ private:
       }
       fps = self->fps_rate_;
       ips = self->ips_rate_;
+      tracking_class = self->tracking_class_;
+      highlight_color = self->highlight_color_;
+      default_color = self->default_color_;
       // Old results are not drawn when the inference stalls.
       if (Clock::now() - self->last_frame_ < std::chrono::milliseconds(500)) {
         boxes = self->boxes_;
@@ -316,12 +402,9 @@ private:
       char text[96];
       const std::string name = self->label(box.class_id);
       std::snprintf(text, sizeof(text), "%s %.0f%%", name.c_str(), box.score * 100.0f);
-      // Box and label: persons dark red, everything else green.
-      if (name == "person") {
-        cairo_set_source_rgb(cr, 0.55, 0.0, 0.0);
-      } else {
-        cairo_set_source_rgb(cr, 0.1, 1.0, 0.1);
-      }
+      // Box and label in the same colour.
+      const Color & color = name == tracking_class ? highlight_color : default_color;
+      cairo_set_source_rgb(cr, color.r, color.g, color.b);
       cairo_rectangle(cr, box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1);
       cairo_stroke(cr);
       double y = box.y1 > 30.0f ? box.y1 - 8.0 : box.y1 + 28.0;
@@ -379,6 +462,12 @@ private:
   std::vector<std::string> labels_;
   std::unique_ptr<Model> model_;
 
+  static constexpr const char * kDefaultClass = "person";
+  std::string tracking_class_ = kDefaultClass;
+  Color highlight_color_{}, default_color_{};
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr tracking_sub_;
+  rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr parameter_callback_;
+
   rclcpp::Publisher<vision_msgs::msg::Detection2DArray>::SharedPtr detections_pub_;
   rclcpp::TimerBase::SharedPtr timer_;
 
@@ -387,7 +476,7 @@ private:
   std::atomic<bool> stop_{false};
   std::atomic<bool> failed_{false};
 
-  std::mutex mutex_;  // boxes_, last_frame_, frames_
+  std::mutex mutex_;  // boxes_, last_frame_, frames_, tracking_class_, colours
   std::vector<Box> boxes_;
   Clock::time_point last_frame_{};
   Clock::time_point last_draw_{};
