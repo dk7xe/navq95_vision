@@ -126,7 +126,8 @@ Tested on 2026-12-23 (Ubuntu 24.04.5, kernel 6.18.37-2.1.0, MediaMTX 1.23.0):
 - `image_node` as installed service: 7 short and one 60 s subscription, each 10 images per second; detection unchanged at 30 per second; both RTSP streams delivered afterwards, no restart of either service.
 - Start at boot: both services start by themselves, with image topic (10 per second), detections (30 per second) and both RTSP streams.
 - A ROS 2 node started without a router connected to a router started 150 s later (test on a separate port).
-- **Not yet tested:** the earlier start of `vision-bootup` at boot, and long-term operation.
+- Early start at boot: `vision-bootup` was active 10 s after boot and both RTSP streams delivered while the router was not yet running; the ROS topics arrived once it ran (about 2 minutes later), without a restart of the node.
+- **Not yet tested:** long-term operation.
 
 Limitations:
 
