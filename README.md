@@ -78,7 +78,7 @@ LIBCAMERA_PIPELINES_MATCH_LIST='nxp/neo,imx8-isi,uvcvideo' cam -l
 sudo systemctl restart vision-bootup vision-image-bootup
 ```
 
-MediaMTX: the installer installs the **latest release** to `/usr/local/bin/mediamtx` and links `~/mediamtx/mediamtx.yml` to `/usr/local/etc/mediamtx.yml`. The files that were there before are kept as `*.navq95.orig`. Running the installer again updates MediaMTX and keeps the configuration.
+MediaMTX: only the RTSP and WebRTC services are enabled. The installer installs the **latest release** to `/usr/local/bin/mediamtx` and links `~/mediamtx/mediamtx.yml` to `/usr/local/etc/mediamtx.yml`. The files that were there before are kept as `*.navq95.orig`. Running the installer again updates MediaMTX and keeps the configuration.
 
 ## Operation
 

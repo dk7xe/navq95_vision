@@ -1,11 +1,18 @@
 # navq95_vision: MediaMTX configuration. All settings not listed keep the
 # MediaMTX defaults. This file is not overwritten by later installer runs.
 
-# Enabled: RTSP (:8554) and WebRTC (:8889).
+# Only RTSP and WebRTC run. Every service is listed, so a changed default of a
+# new MediaMTX release does not enable another one.
+rtsp: true          # :8554 (RTP/RTCP on UDP :8000/:8001)
+webrtc: true        # :8889 (ICE on UDP :8189)
 rtmp: false
 hls: false
 srt: false
 moq: false
+api: false
+metrics: false
+playback: false
+pprof: false
 
 paths:
   # Camera picture, published by vision_node.
