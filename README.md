@@ -125,11 +125,12 @@ Tested on 2026-12-23 (Ubuntu 24.04.5, kernel 6.18.37-2.1.0, MediaMTX 1.23.0):
 - Installer: install, second run, status and uninstall on copies in `/tmp`.
 - `image_node` as installed service: 7 short and one 60 s subscription, each 10 images per second; detection unchanged at 30 per second; both RTSP streams delivered afterwards, no restart of either service.
 - Start at boot: both services start by themselves, with image topic (10 per second), detections (30 per second) and both RTSP streams.
-- **Not yet tested:** long-term operation.
+- A ROS 2 node started without a router connected to a router started 150 s later (test on a separate port).
+- **Not yet tested:** the earlier start of `vision-bootup` at boot, and long-term operation.
 
 Limitations:
 
-- The services start after the ROS 2 Zenoh router, which waits for `network-online.target`. On a board where the network-wait services time out (seen here: about 2 minutes), video and topics are only available after that.
+- The ROS 2 Zenoh router waits for `network-online.target`. On a board where the network-wait services time out (seen here: about 2 minutes), the RTSP streams start early, but the ROS topics only arrive once the router runs.
 - The model was compiled with neutron-compiler 3.2.3, the board has Neutron 3.2.1. A `Microcode version mismatch!` warning appears; the test above gave plausible results.
 - If frames stop for 10 s, a node exits and systemd restarts it.
 - The boxes in the `neutron` stream lag the picture by the inference time.

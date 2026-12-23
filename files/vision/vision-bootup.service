@@ -1,6 +1,8 @@
 [Unit]
 Description=NavQ95 camera streams and object detection on the Neutron NPU
-After=mediamtx.service zenoh-router-standalone.service ros2-zenoh-router.service
+# Not ordered after the Zenoh router: the router waits for network-online.target,
+# the camera does not need the network. The node connects when the router is up.
+After=mediamtx.service
 Wants=mediamtx.service
 
 [Service]
