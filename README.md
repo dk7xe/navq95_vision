@@ -124,10 +124,12 @@ Tested on 2026-12-23 (Ubuntu 24.04.5, kernel 6.18.37-2.1.0, MediaMTX 1.23.0):
 - The earlier design encoded the JPEG inside `vision_node`. On the installed system the whole annotated branch stalled after the first image when somebody subscribed; that is why `image_node` is separate. The cause was not found.
 - Installer: install, second run, status and uninstall on copies in `/tmp`.
 - `image_node` as installed service: 7 short and one 60 s subscription, each 10 images per second; detection unchanged at 30 per second; both RTSP streams delivered afterwards, no restart of either service.
-- **Not yet tested:** the start at boot, and long-term operation.
+- Start at boot: both services start by themselves, with image topic (10 per second), detections (30 per second) and both RTSP streams.
+- **Not yet tested:** long-term operation.
 
 Limitations:
 
+- The services start after the ROS 2 Zenoh router, which waits for `network-online.target`. On a board where the network-wait services time out (seen here: about 2 minutes), video and topics are only available after that.
 - The model was compiled with neutron-compiler 3.2.3, the board has Neutron 3.2.1. A `Microcode version mismatch!` warning appears; the test above gave plausible results.
 - If frames stop for 10 s, a node exits and systemd restarts it.
 - The boxes in the `neutron` stream lag the picture by the inference time.
