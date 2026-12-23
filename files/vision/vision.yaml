@@ -1,5 +1,5 @@
-# Settings of vision_node (navq95_vision). Your changes here are kept.
-# Apply with: sudo systemctl restart vision-bootup
+# Settings of navq95_vision. Your changes here are kept.
+# Apply with: sudo systemctl restart vision-bootup vision-image-bootup
 vision_node:
   ros__parameters:
     # Camera and encoders
@@ -7,7 +7,6 @@ vision_node:
     height: 1080
     fps: 30
     bitrate: 6000000            # H.264 bit/s per stream
-    image_fps: 10               # rate of the JPEG image on the ROS topic
 
     # Detection
     conf_threshold: 0.4         # 0..1
@@ -19,3 +18,9 @@ vision_node:
 
     camera_url: "rtsp://127.0.0.1:8554/mipi-cam1"
     neutron_url: "rtsp://127.0.0.1:8554/neutron"
+
+# ROS image of the annotated stream; reads it from MediaMTX.
+image_node:
+  ros__parameters:
+    url: "rtsp://127.0.0.1:8554/neutron"
+    image_fps: 10               # rate of the JPEG image on the ROS topic

@@ -45,7 +45,7 @@ The installer **disables `mipi-cam1_stream.service` and `neutron.service`** if p
 | `/neutron/out/image/compressed` | Annotated picture, `sensor_msgs/CompressedImage` (JPEG) |
 | `/neutron/out/detections` | Objects, `vision_msgs/Detection2DArray` |
 
-There is no ROS image of the plain camera picture; it is available as the RTSP stream `mipi-cam1`. The annotated JPEG is only encoded while somebody subscribes.
+There is no ROS image of the plain camera picture; it is available as the RTSP stream `mipi-cam1`. The annotated JPEG is made by a process of its own (`image_node`), which reads the `neutron` stream from MediaMTX only while somebody subscribes. It cannot slow down the camera or the detection. Its header uses the time of publishing, not of the camera frame.
 
 Fields of each entry in `/neutron/out/detections`:
 
@@ -72,10 +72,10 @@ LIBCAMERA_PIPELINES_MATCH_LIST='nxp/neo,imx8-isi,uvcvideo' cam -l
 
 ## Configuration
 
-`~/.config/navq95/vision.yaml` (not overwritten by the installer): resolution, frame rate, bit rate, image rate of the ROS topics, detection thresholds, stream addresses. Apply with:
+`~/.config/navq95/vision.yaml` (not overwritten by the installer): resolution, frame rate, bit rate, image rate of the ROS topics, detection thresholds, stream addresses (sections `vision_node` and `image_node`). Apply with:
 
 ```bash
-sudo systemctl restart vision-bootup
+sudo systemctl restart vision-bootup vision-image-bootup
 ```
 
 MediaMTX: the installer installs the **latest release** to `/usr/local/bin/mediamtx` and links `~/mediamtx/mediamtx.yml` to `/usr/local/etc/mediamtx.yml`. The files that were there before are kept as `*.navq95.orig`. Running the installer again updates MediaMTX and keeps the configuration.
@@ -85,6 +85,7 @@ MediaMTX: the installer installs the **latest release** to `/usr/local/bin/media
 ```bash
 systemctl status vision-bootup
 journalctl -u vision-bootup -f     # every 30 s: inferences per second, object count
+systemctl status vision-image-bootup
 ```
 
 ## How it works
@@ -94,7 +95,8 @@ libcamerasrc (NV12) -> tee
   -> VPU H.264 encoder -> MediaMTX "mipi-cam1"
   -> g2d scale to 640x640 RGB -> Neutron NPU -> decode -> /neutron/out/detections
   -> cairo overlay (latest boxes) -> VPU H.264 -> MediaMTX "neutron"
-                                  -> VPU JPEG  -> /neutron/out/image/compressed
+
+image_node: MediaMTX "neutron" -> VPU H.264 decoder -> VPU JPEG -> /neutron/out/image/compressed
 ```
 
 **Model.** NXP offers no ready-made YOLOv8n file for the Neutron NPU that we found. The installer downloads `yolov8n-det-int8-smart.imx95.tflite` from [EdgeFirst/yolov8-det](https://huggingface.co/EdgeFirst/yolov8-det) (a third party, fixed revision and checksum). It is **licensed AGPL-3.0** (Ultralytics YOLOv8); see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) before using it in a product. This variant runs completely on the NPU; the box decoding and non-maximum suppression are done on the CPU (`yolov8_decode.hpp`).
@@ -109,23 +111,24 @@ The camera picture is stretched to the square model input; the boxes are scaled 
 | `install.sh` | Board: runs every script in `modules/` |
 | `modules/10-mediamtx.sh`, `files/mediamtx/` | Latest MediaMTX, configuration, link |
 | `modules/20-model.sh` | Model download and class names |
-| `modules/30-vision.sh`, `files/vision/` | Build, configuration, `vision-bootup.service` |
-| `src/navq95_vision/` | ROS 2 package with `vision_node` |
+| `modules/30-vision.sh`, `files/vision/` | Build, configuration, `vision-bootup.service`, `vision-image-bootup.service` |
+| `src/navq95_vision/` | ROS 2 package with `vision_node` and `image_node` |
 
 ## Test state and limitations
 
 Tested on 2026-12-23 (Ubuntu 24.04.5, kernel 6.18.37-2.1.0, MediaMTX 1.23.0):
 
-- Detection on a test picture of a person: `person` and `tie` found, 30 inferences per second; both RTSP streams, the detections and the annotated image delivered.
-- 12 starts in a row with the annotated image subscribed: no stall. An earlier version with a second ROS image of the plain camera picture stalled when both images were subscribed; the cause was not fully found, and that topic was removed.
-- With camera frames taken from a running H.264 stream: about 27 inferences per second. The scene was dark and no object was found.
+- Installed system, camera read directly (`libcamerasrc`): 30 inferences per second, objects found, both services' predecessors disabled.
+- Detection on a test picture of a person: `person` and `tie` found.
+- ROS image through `image_node`, tested with both nodes built in `/tmp` and the camera picture taken from the `mipi-cam1` stream: 8 times subscribed and unsubscribed, each time 10 images per second, detection unchanged at 30 per second.
+- The earlier design encoded the JPEG inside `vision_node`. On the installed system the whole annotated branch stalled after the first image when somebody subscribed; that is why `image_node` is separate. The cause was not found.
 - Installer: install, second run, status and uninstall on copies in `/tmp`.
-- **Not yet tested:** the installation on the running system, the node reading the camera directly (`libcamerasrc`) and the start at boot.
+- **Not yet tested:** `image_node` as installed service, and the start at boot.
 
 Limitations:
 
 - The model was compiled with neutron-compiler 3.2.3, the board has Neutron 3.2.1. A `Microcode version mismatch!` warning appears; the test above gave plausible results.
-- If frames stop for 10 s, the node exits and systemd restarts it.
+- If frames stop for 10 s, a node exits and systemd restarts it.
 - The boxes in the `neutron` stream lag the picture by the inference time.
 - RTSP and WebRTC have no authentication (MediaMTX default): everyone on the network can watch and publish.
 

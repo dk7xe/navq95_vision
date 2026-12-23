@@ -23,6 +23,10 @@ target_include_directories(vision_node PRIVATE include ${TFLITE_INCLUDE_DIR})
 target_link_libraries(vision_node PkgConfig::GST ${TFLITE_LIB})
 ament_target_dependencies(vision_node rclcpp sensor_msgs vision_msgs)
 
-install(TARGETS vision_node DESTINATION lib/${PROJECT_NAME})
+add_executable(image_node src/image_node.cpp)
+target_link_libraries(image_node PkgConfig::GST)
+ament_target_dependencies(image_node rclcpp sensor_msgs)
+
+install(TARGETS vision_node image_node DESTINATION lib/${PROJECT_NAME})
 
 ament_package()

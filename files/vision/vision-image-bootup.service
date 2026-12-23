@@ -1,0 +1,15 @@
+[Unit]
+Description=NavQ95 ROS 2 image of the annotated RTSP stream
+After=mediamtx.service zenoh-router-standalone.service ros2-zenoh-router.service
+Wants=mediamtx.service
+
+[Service]
+User=@USER@
+ExecStart=/usr/bin/bash @VISION_DIR@/vision.sh image
+KillSignal=SIGINT
+TimeoutStopSec=15
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

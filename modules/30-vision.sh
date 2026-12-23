@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Builds the navq95_vision package in ~/ros2_ws and installs ~/vision/vision.sh
-# and the vision-bootup.service unit that starts camera streams and detection.
+# Builds the navq95_vision package in ~/ros2_ws and installs ~/vision/vision.sh,
+# vision-bootup.service (camera streams and detection) and
+# vision-image-bootup.service (ROS image of the annotated stream).
 # Units of other projects that use the camera or the NPU are disabled and
 # enabled again on uninstall.
 # SYSTEMD_DIR can point elsewhere for testing; systemctl is then not called.
@@ -16,10 +17,9 @@ dir="$HOME/vision"
 config="$HOME/.config/navq95/vision.yaml"
 disabled="$HOME/.config/navq95/vision.disabled-units"
 model_dir="${MODEL_DIR:-$HOME/.local/share/navq95_vision/models}"
-service=vision-bootup.service
+services=(vision-bootup.service vision-image-bootup.service)
 default_dir=/etc/systemd/system
 systemd_dir="${SYSTEMD_DIR:-$default_dir}"
-unit="$systemd_dir/$service"
 
 live() { [ "$systemd_dir" = "$default_dir" ]; }
 as_root() { if live; then sudo "$@"; else "$@"; fi; }
@@ -48,7 +48,7 @@ disable_conflicts() {
     systemctl is-enabled -q "$u" 2>/dev/null || systemctl is-active -q "$u" || continue
     grep -qxF "$u" "$disabled" 2>/dev/null || echo "$u" >> "$disabled"
     sudo systemctl disable --now "$u"
-    echo "Disabled (camera/NPU is used by $service): $u"
+    echo "Disabled (camera/NPU is used by vision-bootup.service): $u"
   done
 }
 
@@ -69,27 +69,34 @@ apply() {
     sed "s|@MODEL_DIR@|$model_dir|g" "$here/files/vision/vision.yaml" > "$config"
   fi
 
-  local new="$dir/$service"
-  sed -e "s|@USER@|$(id -un)|" -e "s|@VISION_DIR@|$dir|" "$here/files/vision/$service" > "$new"
-  if ! cmp -s "$new" "$unit"; then
-    as_root install -m 0644 "$new" "$unit"
-    if live; then sudo systemctl daemon-reload; fi
-  fi
-  rm "$new"
+  local service new changed=0
+  for service in "${services[@]}"; do
+    new="$dir/$service"
+    sed -e "s|@USER@|$(id -un)|" -e "s|@VISION_DIR@|$dir|" "$here/files/vision/$service" > "$new"
+    if ! cmp -s "$new" "$systemd_dir/$service"; then
+      as_root install -m 0644 "$new" "$systemd_dir/$service"
+      changed=1
+    fi
+    rm "$new"
+  done
   if live; then
+    if [ "$changed" = 1 ]; then sudo systemctl daemon-reload; fi
     disable_conflicts
-    sudo systemctl enable "$service"
-    sudo systemctl restart "$service"
+    sudo systemctl enable "${services[@]}"
+    sudo systemctl restart "${services[@]}"
   fi
-  echo "Vision node installed ($service)."
+  echo "Vision nodes installed (${services[*]})."
 }
 
 revert() {
-  if [ -e "$unit" ]; then
+  local service removed=0
+  for service in "${services[@]}"; do
+    [ -e "$systemd_dir/$service" ] || continue
     if live; then sudo systemctl disable --now "$service"; fi
-    as_root rm "$unit"
-    if live; then sudo systemctl daemon-reload; fi
-  fi
+    as_root rm "$systemd_dir/$service"
+    removed=1
+  done
+  if live && [ "$removed" = 1 ]; then sudo systemctl daemon-reload; fi
   if live && [ -f "$disabled" ]; then
     local u
     while read -r u; do
@@ -116,13 +123,16 @@ status() {
   [ -x "$ws/install/$package/lib/$package/vision_node" ] && echo "Build: present" || echo "Build: missing"
   [ -x "$dir/vision.sh" ] && echo "Script: $dir/vision.sh" || echo "Script: missing"
   [ -f "$config" ] && echo "Configuration: $config" || echo "Configuration: missing"
-  if [ ! -f "$unit" ]; then
-    echo "$service: missing"
-  elif live; then
-    echo "$service: $(systemctl is-enabled "$service" || true) / $(systemctl is-active "$service" || true)"
-  else
-    echo "Unit: $unit"
-  fi
+  local service
+  for service in "${services[@]}"; do
+    if [ ! -f "$systemd_dir/$service" ]; then
+      echo "$service: missing"
+    elif live; then
+      echo "$service: $(systemctl is-enabled "$service" || true) / $(systemctl is-active "$service" || true)"
+    else
+      echo "Unit: $systemd_dir/$service"
+    fi
+  done
 }
 
 case "${1:-}" in

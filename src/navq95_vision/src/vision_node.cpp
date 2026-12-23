@@ -1,5 +1,6 @@
 // Camera -> RTSP (H.264), and in parallel YOLOv8 on the eIQ Neutron
-// NPU -> ROS detections plus an annotated RTSP stream and ROS image.
+// NPU -> ROS detections plus an annotated RTSP stream. The ROS image of that
+// stream comes from image_node.
 #include <cairo.h>
 #include <gst/app/gstappsink.h>
 #include <gst/gst.h>
@@ -12,6 +13,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <memory>
@@ -22,7 +24,6 @@
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
-#include <sensor_msgs/msg/compressed_image.hpp>
 #include <vision_msgs/msg/detection2_d_array.hpp>
 
 #include "navq95_vision/yolov8_decode.hpp"
@@ -121,7 +122,6 @@ public:
     height_ = declare_parameter<int>("height", 1080);
     fps_ = declare_parameter<int>("fps", 30);
     bitrate_ = declare_parameter<int>("bitrate", 6000000);
-    jpeg_fps_ = declare_parameter<int>("image_fps", 10);
     source_ = declare_parameter<std::string>("source", "libcamerasrc");
     camera_url_ = declare_parameter<std::string>("camera_url", "rtsp://127.0.0.1:8554/mipi-cam1");
     neutron_url_ = declare_parameter<std::string>("neutron_url", "rtsp://127.0.0.1:8554/neutron");
@@ -141,14 +141,12 @@ public:
     }
     model_ = std::make_unique<Model>(model, delegate);
 
-    const auto qos = rclcpp::SensorDataQoS();
     detections_pub_ =
       create_publisher<vision_msgs::msg::Detection2DArray>("neutron/out/detections", 10);
-    neutron_pub_ = create_publisher<sensor_msgs::msg::CompressedImage>(
-      "neutron/out/image/compressed", qos);
 
     start_pipeline();
     last_frame_ = Clock::now();
+    last_draw_ = last_frame_;
     worker_ = std::thread([this] {inference_loop();});
     timer_ = create_wall_timer(std::chrono::milliseconds(500), [this] {supervise();});
   }
@@ -178,14 +176,6 @@ private:
            " ! rtspclientsink location=" + url + " protocols=tcp latency=100 ";
   }
 
-  // ROS image branch: closed by the valve while nobody subscribes.
-  std::string jpeg() const
-  {
-    return "queue leaky=downstream max-size-buffers=1 ! valve name=image_valve drop=true"
-           " ! v4l2jpegenc name=image_encoder"
-           " ! appsink name=image max-buffers=1 drop=true sync=false async=false emit-signals=true ";
-  }
-
   void start_pipeline()
   {
     const std::string queue = "queue leaky=downstream max-size-buffers=3 ";
@@ -199,10 +189,8 @@ private:
       " ! video/x-raw,format=RGB,width=" + size + ",height=" + size +
       " ! appsink name=infer max-buffers=1 drop=true sync=false async=false "
       "cam. ! " + queue + "! imxvideoconvert_g2d ! video/x-raw,format=BGRx"
-      " ! cairooverlay name=overlay ! imxvideoconvert_g2d ! video/x-raw,format=NV12"
-      " ! tee name=annotated "
-      "annotated. ! " + queue + "! " + encoder(neutron_url_) +
-      "annotated. ! " + jpeg();
+      " ! cairooverlay name=overlay ! imxvideoconvert_g2d ! video/x-raw,format=NV12 ! " +
+      encoder(neutron_url_);
 
     GError * error = nullptr;
     pipeline_ = gst_parse_launch(description.c_str(), &error);
@@ -215,63 +203,9 @@ private:
     GstElement * overlay = gst_bin_get_by_name(GST_BIN(pipeline_), "overlay");
     g_signal_connect(overlay, "draw", G_CALLBACK(&VisionNode::on_draw), this);
     gst_object_unref(overlay);
-    GstElement * image = gst_bin_get_by_name(GST_BIN(pipeline_), "image");
-    g_signal_connect(image, "new-sample", G_CALLBACK(&VisionNode::on_jpeg), this);
-    gst_object_unref(image);
-    limit_rate();
-
     if (gst_element_set_state(pipeline_, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
       throw std::runtime_error("cannot start the pipeline");
     }
-  }
-
-  // Passes at most image_fps frames per second to the JPEG encoder. videorate is
-  // not used, because it holds buffers back.
-  struct RateLimit
-  {
-    GstClockTime period = 0;
-    GstClockTime next = 0;
-  };
-
-  void limit_rate()
-  {
-    RateLimit & limit = image_rate_;
-    limit.period = GST_SECOND / std::max(jpeg_fps_, 1);
-    GstElement * element = gst_bin_get_by_name(GST_BIN(pipeline_), "image_encoder");
-    GstPad * pad = gst_element_get_static_pad(element, "sink");
-    gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, &VisionNode::on_rate, &limit, nullptr);
-    gst_object_unref(pad);
-    gst_object_unref(element);
-  }
-
-  static GstPadProbeReturn on_rate(GstPad *, GstPadProbeInfo * info, gpointer data)
-  {
-    auto * limit = static_cast<RateLimit *>(data);
-    const GstClockTime pts = GST_BUFFER_PTS(GST_PAD_PROBE_INFO_BUFFER(info));
-    if (!GST_CLOCK_TIME_IS_VALID(pts)) {return GST_PAD_PROBE_OK;}
-    // Some tolerance for the jitter of the frame times.
-    if (pts + limit->period / 8 < limit->next) {return GST_PAD_PROBE_DROP;}
-    limit->next = std::max(limit->next + limit->period, pts);
-    return GST_PAD_PROBE_OK;
-  }
-
-  static GstFlowReturn on_jpeg(GstElement * sink, VisionNode * self)
-  {
-    GstSample * sample = gst_app_sink_pull_sample(GST_APP_SINK(sink));
-    if (!sample) {return GST_FLOW_OK;}
-    GstBuffer * buffer = gst_sample_get_buffer(sample);
-    GstMapInfo map;
-    if (gst_buffer_map(buffer, &map, GST_MAP_READ)) {
-      sensor_msgs::msg::CompressedImage msg;
-      msg.header.stamp = self->now();
-      msg.header.frame_id = self->frame_id_;
-      msg.format = "jpeg";
-      msg.data.assign(map.data, map.data + map.size);
-      self->neutron_pub_->publish(msg);
-      gst_buffer_unmap(buffer, &map);
-    }
-    gst_sample_unref(sample);
-    return GST_FLOW_OK;
   }
 
   void inference_loop()
@@ -347,6 +281,7 @@ private:
       std::lock_guard<std::mutex> lock(self->mutex_);
       // Video frames and inferences of the last second.
       ++self->drawn_;
+      self->last_draw_ = Clock::now();
       const double seconds =
         std::chrono::duration<double>(Clock::now() - self->rate_start_).count();
       if (seconds >= 1.0) {
@@ -392,11 +327,9 @@ private:
     }
   }
 
-  // Opens the image branches on demand and ends the node on errors; systemd restarts it.
+  // Ends the node on errors; systemd restarts it.
   void supervise()
   {
-    set_valve("image_valve", neutron_pub_->get_subscription_count() == 0);
-
     GstBus * bus = gst_element_get_bus(pipeline_);
     while (GstMessage * message = gst_bus_pop_filtered(
         bus, static_cast<GstMessageType>(GST_MESSAGE_ERROR | GST_MESSAGE_EOS)))
@@ -420,6 +353,11 @@ private:
       RCLCPP_ERROR(get_logger(), "no frame for 10 s");
       failed_ = true;
     }
+    if (Clock::now() - last_draw_ > std::chrono::seconds(10)) {
+      // A blocked codec can also block the shutdown of the pipeline: leave at once.
+      RCLCPP_ERROR(get_logger(), "video branch stalled");
+      std::_Exit(1);
+    }
     if (Clock::now() - report_ >= std::chrono::seconds(30)) {
       const double seconds = std::chrono::duration<double>(Clock::now() - report_).count();
       RCLCPP_INFO(
@@ -430,24 +368,15 @@ private:
     if (failed_) {rclcpp::shutdown();}
   }
 
-  void set_valve(const char * name, bool closed)
-  {
-    GstElement * valve = gst_bin_get_by_name(GST_BIN(pipeline_), name);
-    g_object_set(valve, "drop", closed ? TRUE : FALSE, nullptr);
-    gst_object_unref(valve);
-  }
-
-  int width_, height_, fps_, bitrate_, jpeg_fps_, max_det_;
+  int width_, height_, fps_, bitrate_, max_det_;
   double conf_, iou_;
   std::string source_, camera_url_, neutron_url_, frame_id_;
   std::vector<std::string> labels_;
   std::unique_ptr<Model> model_;
 
   rclcpp::Publisher<vision_msgs::msg::Detection2DArray>::SharedPtr detections_pub_;
-  rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr neutron_pub_;
   rclcpp::TimerBase::SharedPtr timer_;
 
-  RateLimit image_rate_;
   GstElement * pipeline_ = nullptr;
   std::thread worker_;
   std::atomic<bool> stop_{false};
@@ -456,6 +385,7 @@ private:
   std::mutex mutex_;  // boxes_, last_frame_, frames_
   std::vector<Box> boxes_;
   Clock::time_point last_frame_{};
+  Clock::time_point last_draw_{};
   Clock::time_point report_ = Clock::now();
   size_t frames_ = 0;
   size_t drawn_ = 0;
