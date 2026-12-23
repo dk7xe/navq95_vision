@@ -314,9 +314,14 @@ private:
     cairo_show_text(cr, rates);
     for (const Box & box : boxes) {
       char text[96];
-      std::snprintf(
-        text, sizeof(text), "%s %.0f%%", self->label(box.class_id).c_str(), box.score * 100.0f);
-      cairo_set_source_rgb(cr, 0.1, 1.0, 0.1);
+      const std::string name = self->label(box.class_id);
+      std::snprintf(text, sizeof(text), "%s %.0f%%", name.c_str(), box.score * 100.0f);
+      // Box and label: persons dark red, everything else green.
+      if (name == "person") {
+        cairo_set_source_rgb(cr, 0.55, 0.0, 0.0);
+      } else {
+        cairo_set_source_rgb(cr, 0.1, 1.0, 0.1);
+      }
       cairo_rectangle(cr, box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1);
       cairo_stroke(cr);
       double y = box.y1 > 30.0f ? box.y1 - 8.0 : box.y1 + 28.0;

@@ -40,7 +40,7 @@ The installer **disables `mipi-cam1_stream.service` and `neutron.service`** if p
 | Output | Content |
 | --- | --- |
 | `rtsp://<board>:8554/mipi-cam1` | Camera picture, H.264 |
-| `rtsp://<board>:8554/neutron` | Camera picture with boxes, class and probability; top left the video frame rate (FPS) and the inferences per second (IPS) |
+| `rtsp://<board>:8554/neutron` | Camera picture with boxes, class and probability (`person` in dark red, all other classes in green); top left the video frame rate (FPS) and the inferences per second (IPS) |
 | `http://<board>:8889/mipi-cam1`, `.../neutron` | The same in a browser (WebRTC) |
 | `/neutron/out/image/compressed` | Annotated picture, `sensor_msgs/CompressedImage` (JPEG) |
 | `/neutron/out/detections` | Objects, `vision_msgs/Detection2DArray` |
