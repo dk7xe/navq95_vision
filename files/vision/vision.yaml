@@ -1,0 +1,21 @@
+# Settings of vision_node (navq95_vision). Your changes here are kept.
+# Apply with: sudo systemctl restart vision-bootup
+vision_node:
+  ros__parameters:
+    # Camera and encoders
+    width: 1920
+    height: 1080
+    fps: 30
+    bitrate: 6000000            # H.264 bit/s per stream
+    image_fps: 10               # rate of the JPEG image on the ROS topic
+
+    # Detection
+    conf_threshold: 0.4         # 0..1
+    iou_threshold: 0.45         # overlap above which boxes are merged
+    max_detections: 50
+
+    model: "@MODEL_DIR@/yolov8n-det-int8-smart.imx95.tflite"
+    labels: "@MODEL_DIR@/labels.txt"
+
+    camera_url: "rtsp://127.0.0.1:8554/mipi-cam1"
+    neutron_url: "rtsp://127.0.0.1:8554/neutron"

@@ -1,0 +1,15 @@
+# navq95_vision: MediaMTX configuration. All settings not listed keep the
+# MediaMTX defaults. This file is not overwritten by later installer runs.
+
+# Enabled: RTSP (:8554) and WebRTC (:8889).
+rtmp: false
+hls: false
+srt: false
+moq: false
+
+paths:
+  # Camera picture, published by vision_node.
+  mipi-cam1:
+  # Camera picture with the detections of the Neutron NPU.
+  neutron:
+  all_others:

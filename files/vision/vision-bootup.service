@@ -1,0 +1,15 @@
+[Unit]
+Description=NavQ95 camera streams and object detection on the Neutron NPU
+After=mediamtx.service zenoh-router-standalone.service ros2-zenoh-router.service
+Wants=mediamtx.service
+
+[Service]
+User=@USER@
+ExecStart=/usr/bin/bash @VISION_DIR@/vision.sh
+KillSignal=SIGINT
+TimeoutStopSec=15
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

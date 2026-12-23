@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>navq95_vision</name>
+  <version>0.1.0</version>
+  <description>Camera streaming and YOLOv8 object detection on the eIQ Neutron NPU of the NXP MR-NavQ95</description>
+  <maintainer email="dk7xe@users.noreply.github.com">dk7xe - Gerald Peklar</maintainer>
+  <license>BSD-3-Clause</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
+  <depend>vision_msgs</depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
